@@ -67,7 +67,15 @@ function readStudentBody(body) {
 
 async function findStudentById(id) {
   const [rows] = await pool.query(
-    "SELECT id, name, score FROM students WHERE id = ?",
+    `SELECT 
+      s.id, 
+      s.name, 
+      s.score, 
+      s.classroom_id, 
+      c.name AS classroom_name 
+     FROM students s
+     LEFT JOIN classrooms c ON s.classroom_id = c.id
+     WHERE s.id = ?`,
     [id]
   );
 
@@ -119,7 +127,16 @@ app.get("/students/search", async function (request, response, next) {
     }
 
     const [rows] = await pool.query(
-    "SELECT id, name, score FROM students WHERE score >= ? AND score <=? ORDER BY score DESC, id ASC",
+    `SELECT
+      s.id,
+      s.name,
+      s.score,
+      s.classroom_id,
+      c.name AS classroom_name
+      FROM students s
+      LEFT JOIN classrooms c ON s.classroom_id = c.id
+      WHERE s.score >= ? AND s.score <=?
+      ORDER BY s.score DESC, s.id ASC`,
     [minScore, maxScore]
   );
 
@@ -133,12 +150,32 @@ app.get("/students/search", async function (request, response, next) {
 app.get("/students", async function (request, response, next) {
   try {
     const [rows] = await pool.query(
-      "SELECT id, name, score FROM students ORDER BY id ASC"
+      `SELECT 
+        s.id, 
+        s.name, 
+        s.score, 
+        s.classroom_id, 
+        c.name AS classroom_name 
+       FROM students s
+       LEFT JOIN classrooms c ON s.classroom_id = c.id
+       ORDER BY s.id ASC`
     );
 
     response.json(rows);
   } catch (error) {
     next(error);
+  }
+});
+
+app.get("/classrooms", async function (request, response) {
+  try {
+    const [rows] = await pool.query(
+      "SELECT id, name FROM classrooms ORDER BY id ASC"
+    );
+
+    response.json(rows);
+  } catch (error) {
+    sendServerError(error, response);
   }
 });
 
@@ -197,6 +234,7 @@ app.get("/students/:id", async function (request, response, next) {
   }
 });
 
+
 app.patch("/students/:id", async function (request, response, next) {
   try {
     const id = Number(request.params.id)
@@ -235,7 +273,7 @@ app.patch("/students/:id", async function (request, response, next) {
     const updatedScore = hasScore ? Number(score) : currentStudent.score;
 
 
-    if(studentData === null) {
+    if (updatedScore < 0 || updatedScore > 100 || !Number.isInteger(updatedScore) || updatedName.length < 1 || updatedName.length > 50) {
       response.status(400).json({
         message: "name은 1자 이상 50자 이하이고, score는 0부터 100 사이의 정수여야 합니다.",
       });
@@ -255,6 +293,78 @@ app.patch("/students/:id", async function (request, response, next) {
     next(error);
   }
 });
+
+app.patch("/students/:id/classroom", async function (request, response, next) {
+  try {
+    const id = Number(request.params.id);
+    const body = request.body || {};
+    const classroomId = body.classroomId
+
+    if (!Number.isInteger(id)) {
+      response.status(400).json({
+        message: "id는 정수여야 합니다. (소수점 사용 불가)"
+      });
+      return;
+    }
+  
+
+      if (classroomId !== null) {
+        const numclassroomId = Number(classroomId);
+        if (!Number.isInteger(numclassroomId)) {
+          response.status(400).json({
+              message: "classroom id는 정수이거나 null이어야 합니다."
+          });
+          return;
+        }
+      }
+    
+
+    const currentStudent = await findStudentById(id)
+
+    if (currentStudent === undefined) {
+      response.status(404).json({
+        message: "학생을 찾을 수 없습니다.",
+      });
+      return;
+    }
+
+    let updateClassroom = null;
+
+    if (classroomId !== null) {
+      const [classrooms] = await pool.query(
+        "SELECT id, name FROM classrooms WHERE id = ?",
+        [Number(classroomId)]
+      );
+      
+      const currentClassroom = classrooms[0];
+      if (currentClassroom === undefined) {
+        response.status(404).json({
+          message: "존재하지 않는 강의실입니다."
+        });
+        return;
+      }
+      
+      updateClassroom = Number(classroomId);
+    }
+
+      await pool.query(
+      `UPDATE students
+       SET classroom_id = ?
+       WHERE id = ?`,
+      [updateClassroom, id]
+    );
+
+
+    const updatedStudent = await findStudentById(id);
+    response.json(updatedStudent); 
+
+
+  } catch (error) {
+    next(error);
+  }
+});
+
+
 
 app.delete("/students/:id", async function (request, response, next) {
   try {
